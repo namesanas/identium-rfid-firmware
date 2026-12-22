@@ -29,6 +29,9 @@ jobs:
     env:
       # The Makefile puts F429 output in build/<config>, F411 in build/f411-<config>.
       OUT: ${{ matrix.board == 'f429' && matrix.config || format('f411-{0}', matrix.config) }}
+      # Ubuntu's older GCC makes the F411 debug image about 6 KB too large for
+      # its flash, so CI compiles that one for size. CubeCLT builds do not need it.
+      SIZE_FLAG: ${{ matrix.board == 'f411' && matrix.config == 'debug' && '-Os' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +42,7 @@ jobs:
 
       - name: Build (${{ matrix.board }} ${{ matrix.config }})
         working-directory: STM32_Firmware
-        run: make -j"$(nproc)" BOARD=${{ matrix.board }} CONFIG=${{ matrix.config }} EXTRA_CFLAGS=-Werror
+        run: make -j"$(nproc)" BOARD=${{ matrix.board }} CONFIG=${{ matrix.config }} EXTRA_CFLAGS="-Werror $SIZE_FLAG"
 
       - uses: actions/upload-artifact@v4
         with:

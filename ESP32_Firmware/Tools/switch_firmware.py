@@ -1,7 +1,6 @@
-"""Restore one of this ESP32's saved full flash images using esptool v5."""
+"""Flash the WiFi firmware onto the custom board's ESP32-C3 using esptool v5."""
 
 import argparse
-import hashlib
 import importlib.util
 import json
 import os
@@ -12,7 +11,24 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_DIR = ROOT / "firmware_images"
+BUILD_DIR = ROOT / "build_esp32c3"
+IMAGE = BUILD_DIR / "wifi_coprocessor_esp32c3_merged.bin"
+APP = BUILD_DIR / "wifi_coprocessor.bin"
+APP_OFFSET = 0x10000
+ESP32C3_CHIP_ID = 5
+DEFAULT_PORT = "COM14"
+LIST_PORTS = ("import json; from serial.tools import list_ports; "
+              "print(json.dumps([[p.device, p.description] for p in list_ports.comports()]))")
+STEPS = """\
+CN11: pin 3 to adapter GND, pin 4 to adapter RX, pin 5 to adapter TX. Adapter VCC not connected.
+1. Unplug the board's power and fit J2.
+2. Hold RST (KEY1), then plug the power back in.
+3. Keep holding RST until this tool says it is finished.
+Close any serial monitor using the adapter's port."""
+RETRY = """\
+Flash failed. Unplug the board's power, check that J2 is fitted, hold RST, plug the
+power back in and run this tool again while still holding RST. If it still cannot
+connect, check that CN11 pin 4 goes to the adapter's RX and pin 5 to its TX."""
 
 
 def esptool_python(override=None):
@@ -41,82 +57,96 @@ def esptool_python(override=None):
     raise ValueError("esptool v5 not found. Use --python PATH to its Python interpreter.")
 
 
-def checked_image(manifest, choice):
-    if (manifest.get("schema_version") != 1 or manifest.get("chip") != "esp32"
-            or manifest.get("flash_bytes") != 0x400000):
-        raise ValueError("Expected a classic ESP32 manifest with 4 MB images.")
-    item = manifest["images"][choice]
-    path = (IMAGE_DIR / item["file"]).resolve()
-    if path.parent != IMAGE_DIR.resolve():
-        raise ValueError("Image must be inside firmware_images.")
-    data = path.read_bytes()
-    if len(data) != manifest["flash_bytes"]:
-        raise ValueError(f"Incomplete flash image: {path.name}")
-    if hashlib.sha256(data).hexdigest() != item["sha256"]:
-        raise ValueError(f"SHA256 mismatch: {path.name}")
-    app_offset = item["app_offset"]
-    if data[0x1000] != 0xE9 or data[app_offset] != 0xE9:
-        raise ValueError("ESP32 bootloader or application header is missing.")
-    if struct.unpack_from("<I", data, app_offset + 0x20)[0] != 0xABCD5432:
+def connected_ports(python):
+    """[(port, description)] by COM number. esptool's Python always has pyserial;
+    the Python running this script may not."""
+    result = subprocess.run([python, "-c", LIST_PORTS], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError("Could not list the COM ports. Use --port COMx instead.")
+    ports = [(device, description) for device, description in json.loads(result.stdout)]
+    return sorted(ports, key=lambda port: (len(port[0]), port[0]))
+
+
+def choose_port(python):
+    """Ask for a connected COM port; None means exit."""
+    while True:
+        ports = connected_ports(python)
+        names = [device.upper() for device, _ in ports]
+        print()
+        if not ports:
+            print("No COM ports found. Connect the USB-to-serial adapter.")
+            if input("Press Enter to look again, or 0 to exit: ").strip() == "0":
+                return None
+            continue
+        print("Connected COM ports:")
+        for device, description in ports:
+            print(f"  {device:<7}{description}")
+        default = DEFAULT_PORT if DEFAULT_PORT in names else names[0] if len(names) == 1 else ""
+        hint = f"Enter for {default}, " if default else ""
+        answer = input(f"COM number, for example {names[0].removeprefix('COM')} "
+                       f"({hint}R to look again, 0 to exit): ").strip().upper()
+        if answer == "0":
+            return None
+        if answer == "R":
+            continue
+        name = default if not answer else f"COM{answer}" if answer.isdecimal() else answer
+        if name in names:
+            return name
+        print(f"{name} is not connected." if name else "Choose one of the listed ports.")
+
+
+def checked_image():
+    """Version of the merged image; raises ValueError if it must not be flashed."""
+    if not IMAGE.is_file():
+        raise ValueError(f"Firmware image not found: {IMAGE}")
+    data = IMAGE.read_bytes()
+    app = data[APP_OFFSET:]
+    for part in (data, app):      # bootloader, then application
+        if len(part) < 0x90 or part[0] != 0xE9 or struct.unpack_from("<H", part, 12)[0] != ESP32C3_CHIP_ID:
+            raise ValueError(f"Not a complete ESP32-C3 image: {IMAGE.name}")
+    if struct.unpack_from("<I", app, 0x20)[0] != 0xABCD5432:
         raise ValueError("ESP-IDF application descriptor is missing.")
-    project = data[app_offset + 0x50:app_offset + 0x70].split(b"\0", 1)[0].decode()
-    if project != item["project"]:
+    project = app[0x50:0x70].split(b"\0", 1)[0].decode()
+    if project != "wifi_coprocessor":
         raise ValueError(f"Unexpected application: {project}")
-    return item, path
+    if APP.is_file() and not app.startswith(APP.read_bytes()):
+        raise ValueError("The firmware was rebuilt after this image was made. Run merge-bin again\n"
+                         "(see FIRMWARE_SWITCHING.md), then retry.")
+    return app[0x30:0x50].split(b"\0", 1)[0].decode()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--firmware", choices=("wifi", "handheld"))
-    parser.add_argument("--port", default="COM10")
-    parser.add_argument("--baud", type=int, default=460800)
+    parser.add_argument("--port", help="COM port; asked for when left out")
+    parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--python", help="Python interpreter containing esptool v5")
-    parser.add_argument("--dry-run", action="store_true", help="Check images without opening a port")
+    parser.add_argument("--dry-run", action="store_true", help="Check the image without opening a port")
     args = parser.parse_args()
 
     try:
-        manifest = json.loads((IMAGE_DIR / "manifest.json").read_text(encoding="utf-8"))
-        choice = args.firmware
-        if choice is None:
-            print(f"ESP32 firmware switcher - {args.port}")
-            print("Disconnect STM32 PA15 -> ESP32 EN; leave ESP32 USB connected.")
-            print("Close any serial monitor using this port.")
-            print("Each choice restores a full image, including its saved settings.")
-            print("1. wifi_coprocessor")
-            print("2. mubr_handheld v0.7.1")
-            print("0. Exit")
-            answer = input("Choose 1, 2 or 0: ").strip()
-            if answer == "0":
-                return 0
-            choice = {"1": "wifi", "2": "handheld"}.get(answer)
-            if choice is None:
-                raise ValueError("Choose 1, 2 or 0.")
-
-        item, path = checked_image(manifest, choice)
+        version = checked_image()
         python = esptool_python(args.python)
+        print(f"ESP32-C3 WiFi firmware {version}\n\n{STEPS}", flush=True)
+        port = args.port or choose_port(python)
+        if port is None:
+            return 0
         command = [
-            python, "-m", "esptool", "--chip", "esp32", "--port", args.port,
-            "--baud", str(args.baud), "--after", "hard-reset", "write-flash",
-            "--flash-mode", "keep", "--flash-freq", "keep", "--flash-size", "keep",
-            "0x0", str(path),
+            python, "-m", "esptool", "--chip", "esp32c3", "--port", port,
+            "--baud", str(args.baud), "--before", "no-reset", "--after", "no-reset",
+            "write-flash", "0x0", str(IMAGE),
         ]
-        print(f"Image checked: {item['project']} {item['version']}", flush=True)
         if args.dry_run:
             print(subprocess.list2cmdline(command))
             return 0
-        print("Keep PA15 -> EN disconnected until flashing finishes.", flush=True)
+        print(f"\nFlashing {port}. Keep holding RST.", flush=True)
         result = subprocess.run(command)
         if result.returncode:
-            print("Flash failed. Keep the jumper disconnected and retry. If connection fails,\n"
-                  "hold BOOT, tap EN, release BOOT, then run this tool again.", file=sys.stderr)
+            print("\n" + RETRY, file=sys.stderr)
             return result.returncode
-        print("Flash verified by esptool; ESP32 restarted.")
-        if choice == "wifi":
-            print("Reconnect PA15 -> EN, then reset the STM32 to start the coprocessor link.")
-        else:
-            print("Leave PA15 -> EN disconnected while using the handheld firmware.")
+        print("\nFinished and verified. Unplug the board's power, remove J2, release RST,\n"
+              "then plug the power back in.")
         return 0
-    except (OSError, ValueError, KeyError, TypeError, struct.error) as error:
+    except (OSError, ValueError, struct.error) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except (EOFError, KeyboardInterrupt):

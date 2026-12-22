@@ -253,12 +253,13 @@ python -m esptool --chip esp32 -p COM10 -b 460800 write-flash 0x0 wifi_coprocess
 
 Afterwards, reconnect PA15–EN and reset the STM so it pulses EN and handshakes.
 
-For switching the COM10 bench ESP32 between `wifi_coprocessor` and its saved
-`mubr_handheld` firmware, use the [firmware switcher](../../ESP32_Firmware/FIRMWARE_SWITCHING.md).
-It restores complete flash images, including each firmware's partition table
-and saved settings.
+To restore the bench ESP32's saved `mubr_handheld` or `wifi_coprocessor` flash
+image, see [Classic ESP32 images](../../ESP32_Firmware/FIRMWARE_SWITCHING.md#classic-esp32-images).
 
 ### Custom board: ESP32-C3 through CN11
+
+`ESP32_Firmware/switch_firmware.cmd` does the flashing below with a COM port menu;
+see [its guide](../../ESP32_Firmware/FIRMWARE_SWITCHING.md).
 
 CN11 "WIFI_ESP" pinout:
 

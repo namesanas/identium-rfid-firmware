@@ -1,51 +1,50 @@
-# Switching the COM10 ESP32 between firmwares
+# Flashing the custom board's ESP32-C3
 
-Double-click `switch_firmware.cmd` and choose:
+`switch_firmware.cmd` writes the WiFi firmware (`wifi_coprocessor`) to the
+custom board's ESP32-C3 through a 3.3 V USB-to-serial adapter.
 
-1. **wifi_coprocessor** for the STM32 RFID controller's WiFi link.
-2. **mubr_handheld v0.7.1** to restore the handheld firmware and settings saved
-   from this ESP32 before the coprocessor was installed.
+1. Wire CN11: pin 3 to the adapter's GND, pin 4 to its RX, pin 5 to its TX.
+   Leave the adapter's VCC disconnected.
+2. Unplug the board's power and fit **J2**.
+3. Hold **RST (KEY1)**, plug the power back in, and keep holding.
+4. Double-click `switch_firmware.cmd` and type the adapter's COM number, such as
+   `14` for COM14. Enter picks COM14 when it is connected, or the only port there
+   is. `R` looks again after you plug something in.
+5. When it says **Finished and verified**, unplug the power, remove J2, release
+   RST and plug the power back in.
 
-The menu checks the image's size, SHA256 and application name, then uses the
-installed esptool v5 to write and verify it. No rebuild or ESP-IDF activation is
-needed. COM10 and 460800 baud are the defaults.
+The ESP32-C3 only checks J2 when it starts, so fit J2 before powering the board.
+RST keeps the STM32 from resetting the ESP32-C3 while it is being flashed.
 
-## Wiring
+## Image
 
-Before either choice, disconnect the **STM32 PA15 -> ESP32 EN** jumper, leave
-the ESP32 USB cable connected, and close any serial monitor using COM10.
-The STM32 otherwise resets the ESP32 when it cannot handshake, interrupting
-flashing and preventing the handheld firmware from starting normally.
+The tool writes `build_esp32c3/wifi_coprocessor_esp32c3_merged.bin` at `0x0`,
+which also clears the settings stored on the ESP32-C3. The STM32 supplies the
+WiFi settings again. Before flashing, the tool checks that the image is a
+complete ESP32-C3 build and matches the latest `wifi_coprocessor.bin`. After a
+rebuild, merge it again from an ESP-IDF terminal in `build_esp32c3`:
 
-After installing **wifi_coprocessor**, reconnect PA15 -> EN and reset the STM32
-so it starts the coprocessor link. When running **mubr_handheld**, leave that
-jumper disconnected.
-
-If connection fails, hold ESP32 **BOOT**, tap **EN**, release **BOOT**, then retry.
-
-## Images and settings
-
-`firmware_images/manifest.json` identifies the two 4 MB images. Each contains the
-bootloader, partition table, application and data regions, so switching also
-restores the image's saved settings. Later settings changes are overwritten
-by the next switch. The coprocessor image starts with blank ESP32 data regions;
-its operating settings are supplied by the STM32.
-
-Keep a copy of the entire `firmware_images` folder somewhere outside this
-project. It contains the original handheld firmware backup and may include WiFi
-credentials, so its contents are ignored by Git. These snapshots are for the
-classic ESP32 on COM10; they are not ESP32-C3 images.
+```powershell
+python -m esptool --chip esp32c3 merge-bin -o wifi_coprocessor_esp32c3_merged.bin "@flash_args"
+```
 
 ## Command line
 
-Run from `ESP32_Firmware`:
-
 ```powershell
-python Tools/switch_firmware.py --firmware wifi
-python Tools/switch_firmware.py --firmware handheld
+python Tools/switch_firmware.py --port COM14
 ```
 
-Use `--port COM11` if Windows assigns the ESP32 another port, or `--baud 115200`
-for a slower connection. Add `--dry-run` to check an image and display the flash
-command without accessing the ESP32. If esptool is installed elsewhere, pass
-`--python C:\path\to\its\python.exe`.
+`--dry-run` checks the image and shows the command without opening the port.
+`--baud` changes the speed (115200 by default). If esptool is installed
+elsewhere, pass `--python C:\path\to\its\python.exe`.
+
+## Classic ESP32 images
+
+This tool no longer flashes the classic bench ESP32. Its two full-flash images,
+including the only backup of the original `mubr_handheld` firmware and settings,
+are still in `firmware_images`. Keep that folder. To restore one over COM10, with
+the STM32 PA15 -> ESP32 EN jumper disconnected:
+
+```powershell
+python -m esptool --chip esp32 -p COM10 -b 460800 write-flash --flash-mode keep --flash-freq keep --flash-size keep 0x0 firmware_images\mubr_handheld_v0.7.1_COM10_20261116_101734_4MB.bin
+```

@@ -10,6 +10,7 @@ import theme
 from ui_builder import build_ui, refresh_theme, set_vswr_x_range
 from tools_page import ToolsController
 from firmware_page import FirmwareController
+from automation import AutomationController
 from reader_network import ReaderNetworkDialog
 
 INFO=["GET_VERSION","GET_SERIAL","GET_CAPABILITIES","GET_TEMPERATURE","GET_REGION","GET_ANTENNA","GET_POWER","GET_PROTOCOL","GET_SESSION","GET_FREQUENCY","GET_GPI","GET_NETWORK","GET_WORK_MODE","GET_WIFI"]
@@ -64,6 +65,7 @@ class Main(QMainWindow):
         self.io.error_signal.connect(self.on_error)
         self.io.tx_signal.connect(self.on_tx)
         
+        self.automation=AutomationController(self)
         self.tools=ToolsController(self)
         self.firmware=FirmwareController(self)
         build_ui(self)
@@ -192,6 +194,8 @@ class Main(QMainWindow):
             self.pump_scheduled=False
             self.info_scheduled=False
 
+            for cmd in self.automation.release_commands():
+                self.io.send(cmd)
             self.log("> RELEASE")
             self.io.send("RELEASE")
             QTimer.singleShot(2000, self.force_disconnect)
@@ -224,6 +228,7 @@ class Main(QMainWindow):
         self.connection_generation += 1
         generation=self.connection_generation
         self.connected=on
+        self.automation.on_connection(on,detail)
         if on:
             self.profile_error=''
             self.connect.setText("Disconnect"); self.conn_detail=detail; self.update_connection_label(); self.conn.setStyleSheet(f"color:{theme.colors(self.dark,self.theme_name)['success']};font-weight:700"); self.kv[0].setText("Online"); self.set_controls(True); self.log("Connected: "+detail)
@@ -343,7 +348,7 @@ class Main(QMainWindow):
     def request_info(self):
         if self.connected and not self.inventory:
             # Avoid duplicating an existing startup/info batch.
-            if any(cmd in self.queue for cmd in INFO) or self.pending:
+            if any(cmd in self.queue for cmd in INFO) or (self.pending and not self.automation.polling):
                 return
             self.queue.extend(INFO)
             self.pump()
@@ -364,18 +369,29 @@ class Main(QMainWindow):
             self.pump()
 
     def pump(self):
-        if self.pending or not self.queue or not self.connected or self.pump_scheduled or self.network_dialog is not None:
+        if self.pending or not self.connected or self.pump_scheduled or self.network_dialog is not None:
+            return
+        automatic=self.automation.waiting()
+        if not self.queue and not automatic:
             return
 
         # Keep a small inter-command gap for the STM32/E310 without adding
         # unnecessary GUI latency. Responses are still serialized by pending.
         self.pump_scheduled=True
-        delay = 0 if self.queue[0].startswith('TAGLOG_READ,') else 100
+        # Automatic actions only touch the STM32's own pins, so they need less.
+        delay = 0 if self.queue and self.queue[0].startswith('TAGLOG_READ,') else 20 if automatic else 100
         QTimer.singleShot(delay, self._pump_now)
 
     def _pump_now(self):
         self.pump_scheduled=False
-        if self.profile_error or self.pending or not self.queue or not self.connected or self.network_dialog is not None:
+        if self.profile_error or self.pending or not self.connected or self.network_dialog is not None:
+            return
+        cmd=self.automation.next_command(self.queue)
+        if cmd:
+            self.pending=[cmd,time.monotonic()]
+            self.io.send(cmd)
+            return
+        if not self.queue:
             return
         cmd=self.queue.pop(0)
         if self.profile_check_pending and not self.profile_startup_command(cmd):
@@ -391,7 +407,8 @@ class Main(QMainWindow):
         # read-only status/work-mode discovery and Return to passive flow.
         return cmd.startswith('GET_') or cmd in ('STOP','RELEASE','SET_WORK_MODE,PASSIVE')
     def on_tx(self,cmd):
-        if self.firmware.quiet(cmd):
+        if (self.firmware.quiet(cmd) or (cmd == 'GET_GPI' and self.automation.polling)
+                or (self.automation.quiet and cmd == self.automation.inflight)):
             return
         self.log("> "+cmd)
     def check_timeout(self):
@@ -426,8 +443,10 @@ class Main(QMainWindow):
                     self.epc_write_pending=''
                 if cmd == 'REBOOT':
                     self.restart_requested=False
-                self.note_report_reply(cmd,'(no reply within timeout)')
+                if not self.automation.polling:
+                    self.note_report_reply(cmd,'(no reply within timeout)')
                 self.pending=None
+                self.automation.on_timeout(cmd)
                 if cmd not in self.queue:
                     self.tools.memory.on_timeout(cmd)
                 self.pump()
@@ -438,7 +457,7 @@ class Main(QMainWindow):
     def status_poll(self):
         # Polled during inventory too, so a reader stopped elsewhere (work
         # mode, another tool) never leaves the GUI stuck at LIVE.
-        if (self.connected and not self.vswr_scanning and not self.pending and not self.queue
+        if (self.connected and not self.vswr_scanning and (not self.pending or self.automation.polling) and not self.queue
                 and not self.tools.memory.busy and self.network_dialog is None):
             self.enqueue("GET_STATUS")
 
@@ -448,6 +467,8 @@ class Main(QMainWindow):
             return
         if self.vswr_serial_mode and self.vswr_bridge:
             self.vswr_bridge.feed(data)
+        if self.automation.polling and data.startswith(b'GPI,') and data.endswith(b'\n') and data.count(b'\n') == 1:
+            return   # five input readings a second would push everything else out of the log
         self.raw.appendPlainText(data.decode('utf-8','replace'))
 
     def response_matches_pending(self,kind,data):
@@ -505,7 +526,8 @@ class Main(QMainWindow):
 
     def on_line(self,line):
         kind,data=parse_line(line)
-        if kind != 'TAGLOG_RECORD' or not self.tools.memory.busy:
+        polling=self.automation.polling
+        if (kind != 'TAGLOG_RECORD' or not self.tools.memory.busy) and not (kind == 'GPI' and polling):
             self.responses.appendPlainText(line)
 
         if kind == 'VERSION':
@@ -546,9 +568,19 @@ class Main(QMainWindow):
         matched=self.response_matches_pending(kind,data)
         command=self.pending[0] if self.pending else ''
         if kind!='TAG' and self.pending and matched:
-            self.note_report_reply(self.pending[0],line)
+            if not polling:
+                self.note_report_reply(self.pending[0],line)
             self.pending=None
             self.pump()
+
+        if self.automation.on_reply(kind,data,command if matched else ''):
+            if kind == 'GPI':
+                self.show_inputs(data)
+            elif kind != 'OK' or not self.automation.quiet:
+                self.log("< "+line)
+            return
+        if matched and kind == 'OK' and command.startswith('SET_GPO,'):
+            self.automation.on_manual_output(command)
 
         if command and command not in self.queue and (matched or
                 (kind == 'TAGLOG_RECORD' and command.startswith('TAGLOG_READ,'))):
@@ -605,6 +637,7 @@ class Main(QMainWindow):
                 # The reader resets 500 ms after this reply. Close our side
                 # now and reconnect once it is back (USB re-enumerates,
                 # Ethernet/WiFi come back up); WiFi can take up to ~45 s.
+                self.automation.reset_outputs()
                 self.restart_requested=False
                 self.restart_deadline=time.monotonic()+45.0
                 self.log('Reader is restarting...')
@@ -747,6 +780,8 @@ class Main(QMainWindow):
             except (TypeError, ValueError):pass
 
     def edit_reader_ip(self):
+        if self.after_input_poll(self.edit_reader_ip):
+            return
         if not self.connected or self.connected_link == WIFI_OPTION or self.inventory:
             self.statusBar().showMessage('Connect by USB or Ethernet and stop scanning to change the reader’s wired IP address.', 6000)
             return
@@ -815,15 +850,31 @@ class Main(QMainWindow):
         self.vswr_stop.setValue(high)
         self.vswr_step.setValue(step)
 
+    def after_input_poll(self, action):
+        """Run action once the input reading in flight is answered, so its
+        reply cannot land in a binary exchange on the same link."""
+        if not self.automation.polling:
+            return False
+        QTimer.singleShot(20, action)
+        return True
+
     def apply_gpi(self, data):
         if not isinstance(data, dict):
             return
+        self.show_inputs(data)
+        self.automation.on_inputs(data)
+        self.log('GPI state refreshed.')
+
+    def show_inputs(self, data):
         for index, label in enumerate(self.gpi_labels, 1):
             key = f'GPI{index}'
             value = data.get(key, data.get(str(index)))
             if value is not None:
                 label.setText(f'Input {index}: {value}')
-        self.log('GPI state refreshed.')
+
+    def open_automation(self):
+        self.select_feature(5)
+        self.tools.tabs.setCurrentWidget(self.tools.automation_tab)
 
     def apply_rf_settings(self):
         if not self.connected:
@@ -1197,6 +1248,8 @@ class Main(QMainWindow):
             self.port.setCurrentIndex(self.port.findData(ETHERNET_OPTION))
 
     def start_vswr_scan(self):
+        if self.after_input_poll(self.start_vswr_scan):
+            return
         if self.wait_for_tag_memory():
             return
         if not self.connected:
@@ -1417,6 +1470,8 @@ class Main(QMainWindow):
         if self.auto.isChecked():
             self.table.scrollToBottom()
         self.update_analytics()
+        if self.tools.busy is None:   # not while tuning or batch encoding drives the reader
+            self.automation.on_tag(t)
 
     def update_analytics(self):
         if not hasattr(self,'analytics_total'):

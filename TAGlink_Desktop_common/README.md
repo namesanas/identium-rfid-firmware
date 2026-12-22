@@ -19,7 +19,7 @@ bridge (TCP 8080 or the same serial link). Its existing features are retained.
 | Settings | RF settings, work mode (passive / active), GPIO, network and HTTP upload, WiFi (join a network or run the reader's own access point, upload interface) |
 | Diagnostics | VSWR (return loss) scan, module capabilities, reader health (reset cause, last fault, loop timing, stack use) |
 | Log | Activity, connection details and reader commands. Clear log clears the on-screen history. |
-| Tools | Read-rate tuning, stock checks, batch encoding, and reader tag memory |
+| Tools | Read-rate tuning, stock checks, batch encoding, reader tag memory, and automatic actions |
 
 Under **Tools → Tag memory**, select **Refresh memory**. TAGlink shows up to
 the latest **64,000** saved records and numbers them from **1**, oldest first.
@@ -28,6 +28,31 @@ use the same record numbers for the current saved range. When newer records
 replace older ones, refreshing the view starts the numbering at the oldest
 record still shown. **Clear memory** erases the full reader log after
 confirmation with scanning stopped.
+
+**Automatic actions.** Under **Tools → Automatic actions**, choose what starts
+an action (any tag, tags whose ID starts with given characters, or an input
+turning on, off or changing) and what the reader does: beep, and for each output
+turn on, turn off, toggle, or turn on for a set time. One action can combine a
+beep with several outputs. **Try it now** runs the selected action once.
+
+- Actions run in TAGlink, so they stop when TAGlink closes or disconnects. They
+  are saved on this PC and run again at the next connection.
+- **Keep repeating** runs a tag action again and again while tags are being read,
+  at the **Repeat every** time. It stops when no matching tag is read.
+- **Act once per tag** runs it once for each tag. A tag counts again after it has
+  not been read for the **Same tag again** time.
+- Inputs are read about five times a second while an input action is on. A
+  shorter signal can be missed, and inputs wait while **Scan once** is running.
+  An input that is already on when TAGlink connects does not start an action.
+- The reader cannot report its output levels. On a new connection **Toggle**
+  assumes the outputs are off.
+- When many tags arrive together, their beeps merge into one and each output
+  goes straight to its final state.
+- TAGlink times "turn on, then off" itself and switches the output off before
+  disconnecting. If the PC loses power or the link drops during that time, the
+  output stays on until TAGlink reconnects.
+- While an output set by hand with a timer is running, the reader refuses other
+  output changes; the log shows it.
 
 **Wired IP.** Choose **Ethernet** in the main window and enter the reader's IP
 address beside it, or use **Find readers** under **Settings → Wired network**.
@@ -157,6 +182,7 @@ serial/TCP worker with fragmented/coalesced replies from a simulated TCP peer.
 | `device_chooser.py` | Themed launch chooser and navigation between device windows |
 | `handheld_window.py`, `handheld_session.py`, `reader_profiles.py` | Separate MUBR UI, verified session and handheld protocol contract |
 | `ble_transport.py` | QtBluetooth LE discovery, pairing, GATT subscription and bounded fragmented I/O |
+| `automation.py` | Automatic actions: rules, their page, input polling and output timing |
 | `ui_builder.py`, `theme.py` | Layout and light / dark themes |
 | `serial_manager.py`, `protocol.py` | Serial / TCP transport and reply parsing |
 | `vswr_transport.py` | ModuleAPI-compatible VSWR request over the module bridge |

@@ -189,9 +189,9 @@ QSpinBox::down-arrow:disabled,QDoubleSpinBox::down-arrow:disabled{{image:url({im
 
 QCheckBox{{spacing:8px}}
 QCheckBox:disabled{{color:{disabled_text}}}
-QCheckBox::indicator{{width:16px;height:16px;border:1px solid {border_strong};border-radius:4px;background:{field}}}
+QCheckBox::indicator,QTableWidget::indicator{{width:16px;height:16px;border:1px solid {border_strong};border-radius:4px;background:{field}}}
 QCheckBox::indicator:hover{{border-color:{accent_border}}}
-QCheckBox::indicator:checked{{background:{accent};border-color:{accent};image:url({img_check})}}
+QCheckBox::indicator:checked,QTableWidget::indicator:checked{{background:{accent};border-color:{accent};image:url({img_check})}}
 QCheckBox::indicator:disabled{{background:{disabled_bg};border-color:{disabled_border}}}
 QCheckBox::indicator:checked:disabled{{background:{disabled_text};border-color:{disabled_text};image:url({img_check})}}
 

@@ -77,6 +77,9 @@ class ToolsController(QObject):
         self.tabs.addTab(self._build_batch(), "Write tags in batches")
         self.memory_tab = self.memory.build()
         self.tabs.addTab(self.memory_tab, "Tag memory")
+        self.automation_tab, automation_layout = self._tool_layout()
+        w.automation.build(automation_layout, self._add_setup)
+        self.tabs.addTab(self.automation_tab, "Automatic actions")
         self.tabs.currentChanged.connect(self.refresh_visible_memory)
         self.page = page
         w.stack.addWidget(page)

@@ -533,7 +533,7 @@ def build_ui(window):
         ("Settings", "Change reader and connection settings"),
         ("Diagnostics", "Check the reader and its antenna"),
         ("Log", "View activity and troubleshooting details"),
-        ("Tools", "Tune scanning, check stock, prepare batches or see saved tags"),
+        ("Tools", "Tune scanning, check stock, prepare batches, see saved tags or set automatic actions"),
         ("Update", "Install reader software"),
     ]
     window.page_subtitles = dict(nav_items)
@@ -948,6 +948,10 @@ def _build_settings(window):
     window.buzzer_button = _button("Sound buzzer", window.sound_buzzer)
     buzzer_row.addWidget(window.buzzer_duration, 1); buzzer_row.addWidget(window.buzzer_tone, 1); buzzer_row.addWidget(window.buzzer_button)
     peripherals_layout.addLayout(buzzer_row)
+    peripherals_layout.addWidget(section_divider())
+    automation_button = _button("Set up automatic actions", window.open_automation)
+    automation_button.setToolTip("Beep or switch outputs when a tag is read or an input changes.")
+    peripherals_layout.addLayout(action_row(automation_button))
 
     interface_card, interface_layout = _card(window, "App preferences")
     window.dedupe = QCheckBox("One row per tag ID"); window.dedupe.setChecked(True); window.dedupe.hide()

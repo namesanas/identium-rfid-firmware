@@ -114,6 +114,12 @@ OBJS := $(addprefix $(BUILD)/,$(C_SRCS:.c=.o) $(S_SRCS:.s=.o))
 
 all: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).hex $(BUILD)/$(TARGET).bin bootloader
 
+# The F411 debug build does not fit in flash unless the ST driver code is
+# optimised for size; the firmware itself stays easy to step through.
+ifeq ($(BOARD)-$(CONFIG),f411-debug)
+$(BUILD)/Drivers/%.o: CFLAGS += -Os
+endif
+
 $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@

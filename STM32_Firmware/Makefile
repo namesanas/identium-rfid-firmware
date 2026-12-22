@@ -228,6 +228,8 @@ hostcheck:
 	build/hostcheck/io_connection_host_test$(HOST_EXE)
 	$(HOSTCC) -std=gnu11 -Wall -Wextra -Werror -DSTM32F411xE -Ihostcheck/stubs hostcheck/http_retry_host_test.c -o build/hostcheck/http_retry_host_test$(HOST_EXE)
 	build/hostcheck/http_retry_host_test$(HOST_EXE)
+	$(HOSTCC) -std=gnu11 -Wall -Wextra -Werror -DSTM32F411xE -Ihostcheck/stubs hostcheck/mqtt_upload_host_test.c Firmware/Services/ethernet/http_upload.c -o build/hostcheck/mqtt_upload_host_test$(HOST_EXE)
+	build/hostcheck/mqtt_upload_host_test$(HOST_EXE)
 	$(HOSTCC) -std=gnu11 -Wall -Wextra -Werror -DSTM32F411xE -Ihostcheck/stubs hostcheck/configuration_storage_host_test.c -o build/hostcheck/configuration_storage_host_test$(HOST_EXE)
 	build/hostcheck/configuration_storage_host_test$(HOST_EXE)
 	$(HOSTCC) -std=gnu11 -Wall -Werror -DSTM32F429xx -Ihostcheck/stubs 		hostcheck/identium_protocol_host_test.c Firmware/Protocol/identium_protocol.c 		-o build/hostcheck/identium_protocol_host_test$(HOST_EXE)

@@ -19,6 +19,9 @@
 #define READER_SETTINGS_WIFI_SSID_MAX    32U
 #define READER_SETTINGS_WIFI_PASSWORD_MAX 64U
 
+#define READER_SETTINGS_MQTT_LOGIN_MAX   64U
+#define READER_SETTINGS_MQTT_TOPIC_MAX   96U
+
 #define READER_SETTINGS_WIFI_STA         0U
 #define READER_SETTINGS_WIFI_AP          1U
 #define READER_SETTINGS_UPLOAD_IF_ETH    0U
@@ -28,6 +31,7 @@
 /* Active-mode upload transport. */
 #define READER_SETTINGS_UPLOAD_TCP       0U  /* JSON lines to serverIp:serverPort */
 #define READER_SETTINGS_UPLOAD_HTTP      1U  /* POST to httpUrl */
+#define READER_SETTINGS_UPLOAD_MQTT      2U  /* PUBLISH to mqttPubTopic */
 
 typedef struct
 {
@@ -84,6 +88,20 @@ typedef struct
     uint8_t gen2Valid;
     uint8_t gen2Target;     /* SILION_GEN2_TARGET_* */
     uint8_t gen2Q;          /* 0..15, or SILION_GEN2_Q_DYNAMIC (0xFF) */
+
+    /* Added in record version 5: MQTT upload. The topics are stored
+     * trimmed; an empty command topic is not subscribed. */
+    uint8_t mqttIp[4];
+    uint16_t mqttPort;
+    uint16_t mqttKeepAlive;  /* seconds */
+    uint8_t mqttPubQos;      /* 0 or 1 */
+    uint8_t mqttUnicastQos;
+    uint8_t mqttBroadcastQos;
+    char mqttUser[READER_SETTINGS_MQTT_LOGIN_MAX + 1U];
+    char mqttPassword[READER_SETTINGS_MQTT_LOGIN_MAX + 1U];
+    char mqttPubTopic[READER_SETTINGS_MQTT_TOPIC_MAX + 1U];
+    char mqttUnicastTopic[READER_SETTINGS_MQTT_TOPIC_MAX + 1U];
+    char mqttBroadcastTopic[READER_SETTINGS_MQTT_TOPIC_MAX + 1U];
 } ReaderSettings_t;
 
 /* Load from flash (or defaults). Call before the W5500 is configured. */

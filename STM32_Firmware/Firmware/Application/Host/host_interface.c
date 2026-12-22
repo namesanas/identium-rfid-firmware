@@ -18,6 +18,7 @@
 #include "../../Services/configuration/configuration_service.h"
 #include "../../Services/configuration/vendor_config.h"
 #include "../../Services/wifi/wifi_service.h"
+#include "../../Services/upload/mqtt_upload.h"
 #include "../../Services/storage/tag_log.h"
 #include "../../Services/update/firmware_update.h"
 
@@ -2446,6 +2447,28 @@ void HOST_Interface_Task(void)
                         ? "WORK_MODE,ACTIVE\r\n"
                         : "WORK_MODE,PASSIVE\r\n"
                 );
+            }
+            /* Why a MQTT upload is not running: the last login answer (4 / 5 =
+             * refused, 255 = none) and the number of refused topics. */
+            else if(strcmp(hostRxBuffer, "GET_MQTT") == 0)
+            {
+                const ReaderSettings_t *settings = ReaderSettings_Get();
+                char response[112];
+                uint8_t state;
+                uint8_t connectCode;
+                uint8_t refusedTopics;
+
+                MqttUpload_GetStatus(&state, &connectCode, &refusedTopics);
+                (void)snprintf(
+                    response,
+                    sizeof(response),
+                    "MQTT,SELECTED=%u,BROKER=%u.%u.%u.%u:%u,STATE=%u,LOGIN=%u,REFUSED_TOPICS=%u\r\n",
+                    (settings->uploadMode == READER_SETTINGS_UPLOAD_MQTT) ? 1U : 0U,
+                    settings->mqttIp[0], settings->mqttIp[1], settings->mqttIp[2], settings->mqttIp[3],
+                    (unsigned int)settings->mqttPort,
+                    (unsigned int)state, (unsigned int)connectCode, (unsigned int)refusedTopics
+                );
+                HOST_SendString(response);
             }
             else if(strcmp(hostRxBuffer, "GET_WIFI") == 0)
             {

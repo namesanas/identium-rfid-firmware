@@ -35,7 +35,7 @@ extern uint8_t W5500_Socket1_Close(void);
 #endif
 #define READER_SETTINGS_SECTOR_SIZE    0x00020000UL
 #define READER_SETTINGS_MAGIC          0x52535431UL /* "RST1" */
-#define READER_SETTINGS_VERSION        4U
+#define READER_SETTINGS_VERSION        5U
 
 typedef struct
 {
@@ -159,6 +159,61 @@ typedef struct
     uint32_t crc32;
 } ReaderSettings_RecordV3_t;
 
+/* Version 4 is the ReaderSettings_t layout before the MQTT fields. */
+typedef struct
+{
+    uint8_t ip[4];
+    uint8_t netmask[4];
+    uint8_t gateway[4];
+    uint8_t dns[4];
+    uint8_t mac[6];
+    uint16_t configPort;
+    uint8_t serverIp[4];
+    uint16_t serverPort;
+    uint8_t workState;
+    uint8_t rfValid;
+    uint8_t region;
+    uint8_t reserved;
+    uint16_t readPower;
+    uint16_t writePower;
+    char name[READER_SETTINGS_NAME_MAX + 1U];
+    uint8_t uploadMode;
+    uint16_t httpTimeout;
+    char httpUrl[READER_SETTINGS_URL_MAX + 1U];
+    uint8_t wifiEnabled;
+    uint8_t wifiMode;
+    uint8_t wifiDhcp;
+    uint8_t wifiApChannel;
+    char wifiSsid[READER_SETTINGS_WIFI_SSID_MAX + 1U];
+    char wifiPassword[READER_SETTINGS_WIFI_PASSWORD_MAX + 1U];
+    uint8_t wifiStaticIp[4];
+    uint8_t wifiNetmask[4];
+    uint8_t wifiGateway[4];
+    uint8_t wifiDns[4];
+    char wifiApSsid[READER_SETTINGS_WIFI_SSID_MAX + 1U];
+    char wifiApPassword[READER_SETTINGS_WIFI_PASSWORD_MAX + 1U];
+    uint8_t uploadInterface;
+    uint8_t rfAntennaValid;
+    uint8_t txAntenna;
+    uint8_t rxAntenna;
+    uint8_t gen2Valid;
+    uint8_t gen2Target;
+    uint8_t gen2Q;
+} ReaderSettings_V4_t;
+
+typedef struct
+{
+    uint32_t magic;
+    uint16_t version;
+    uint16_t dataSize;
+    uint32_t sequence;
+    ReaderSettings_V4_t data;
+    uint32_t crc32;
+} ReaderSettings_RecordV4_t;
+
+#define READER_SETTINGS_V4_SLOT_COUNT \
+    (READER_SETTINGS_SECTOR_SIZE / sizeof(ReaderSettings_RecordV4_t))
+
 #define READER_SETTINGS_V3_SLOT_COUNT \
     (READER_SETTINGS_SECTOR_SIZE / sizeof(ReaderSettings_RecordV3_t))
 
@@ -269,6 +324,11 @@ static void ReaderSettings_GetDefaults(ReaderSettings_t *settings)
     settings->wifiDns[3] = 8U;
     (void)strncpy(settings->wifiApSsid, "RFID-Reader", READER_SETTINGS_WIFI_SSID_MAX);
     settings->uploadInterface = READER_SETTINGS_UPLOAD_IF_AUTO;
+    settings->mqttPort = 1883U;
+    settings->mqttKeepAlive = 60U;
+    settings->mqttPubQos = 1U;
+    settings->mqttUnicastQos = 1U;
+    settings->mqttBroadcastQos = 1U;
 
     (void)strncpy(settings->name, PRODUCT_PROTOCOL_READER_NAME, READER_SETTINGS_NAME_MAX);
 }
@@ -316,7 +376,15 @@ static uint8_t ReaderSettings_IsSane(const ReaderSettings_t *settings)
         ((settings->mac[0] & 0x01U) != 0U) ||
         ((settings->workState != READER_SETTINGS_WORK_PASSIVE) &&
          (settings->workState != READER_SETTINGS_WORK_ACTIVE)) ||
-        (settings->uploadMode > READER_SETTINGS_UPLOAD_HTTP) ||
+        (settings->uploadMode > READER_SETTINGS_UPLOAD_MQTT) ||
+        (settings->mqttPubQos > 1U) ||
+        (settings->mqttUnicastQos > 1U) ||
+        (settings->mqttBroadcastQos > 1U) ||
+        (settings->mqttUser[READER_SETTINGS_MQTT_LOGIN_MAX] != '\0') ||
+        (settings->mqttPassword[READER_SETTINGS_MQTT_LOGIN_MAX] != '\0') ||
+        (settings->mqttPubTopic[READER_SETTINGS_MQTT_TOPIC_MAX] != '\0') ||
+        (settings->mqttUnicastTopic[READER_SETTINGS_MQTT_TOPIC_MAX] != '\0') ||
+        (settings->mqttBroadcastTopic[READER_SETTINGS_MQTT_TOPIC_MAX] != '\0') ||
         (settings->wifiEnabled > 1U) ||
         (settings->wifiMode > READER_SETTINGS_WIFI_AP) ||
         (settings->wifiDhcp > 1U) ||
@@ -448,6 +516,43 @@ static void ReaderSettings_LoadV3(void)
     g_nextSlot = READER_SETTINGS_SLOT_COUNT;
 }
 
+static void ReaderSettings_LoadV4(void)
+{
+    const ReaderSettings_RecordV4_t *slots =
+        (const ReaderSettings_RecordV4_t *)READER_SETTINGS_ADDRESS;
+    ReaderSettings_t candidate;
+    uint32_t index;
+
+    for(index = 0U; index < READER_SETTINGS_V4_SLOT_COUNT; index++)
+    {
+        const ReaderSettings_RecordV4_t *slot = &slots[index];
+
+        if((slot->magic != READER_SETTINGS_MAGIC) ||
+           (slot->version != 4U) ||
+           (slot->dataSize != sizeof(ReaderSettings_V4_t)) ||
+           (ReaderSettings_Crc32((const uint8_t *)&slot->data, sizeof(slot->data)) != slot->crc32))
+        {
+            continue;
+        }
+
+        /* The v4 fields are the leading part of ReaderSettings_t; the MQTT
+         * fields keep their defaults. Padding after the last v4 field is
+         * not copied over them. */
+        ReaderSettings_GetDefaults(&candidate);
+        memcpy(&candidate, &slot->data, offsetof(ReaderSettings_t, mqttIp));
+        candidate.name[READER_SETTINGS_NAME_MAX] = '\0';
+        candidate.httpUrl[READER_SETTINGS_URL_MAX] = '\0';
+
+        if(ReaderSettings_IsSane(&candidate) != 0U)
+        {
+            g_settings = candidate;
+            g_sequence = slot->sequence;
+        }
+    }
+
+    g_nextSlot = READER_SETTINGS_SLOT_COUNT;
+}
+
 void ReaderSettings_Init(void)
 {
     const ReaderSettings_Record_t *slots =
@@ -475,6 +580,12 @@ void ReaderSettings_Init(void)
        (slots[0].version == 3U))
     {
         ReaderSettings_LoadV3();
+        return;
+    }
+    if((slots[0].magic == READER_SETTINGS_MAGIC) &&
+       (slots[0].version == 4U))
+    {
+        ReaderSettings_LoadV4();
         return;
     }
 

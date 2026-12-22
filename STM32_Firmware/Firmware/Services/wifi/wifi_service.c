@@ -5,6 +5,7 @@
 #include "../../Devices/esp32/esp32_link.h"
 #include "../configuration/reader_settings.h"
 #include "../ethernet/http_upload.h"
+#include "../upload/mqtt_upload.h"
 #include "../host/host_transport.h"
 #include "../Time/time_service.h"
 
@@ -93,6 +94,7 @@ static uint8_t g_needsConfiguration = 1U;
 static uint8_t g_uploadTargetIp[4];
 static uint16_t g_uploadTargetPort;
 static uint8_t g_uploadTargetValid;
+static uint8_t g_uploadOpenedMode;
 
 static uint16_t WiFi_QueueWrite(WiFi_TxQueue_t *queue, const uint8_t *data, uint16_t length)
 {
@@ -255,6 +257,10 @@ static uint8_t WiFi_GetUploadTarget(uint8_t ip[4], uint16_t *port)
     {
         return HttpUpload_GetTarget(ip, port);
     }
+    if (settings->uploadMode == READER_SETTINGS_UPLOAD_MQTT)
+    {
+        return MqttUpload_GetTarget(ip, port);
+    }
     if ((port == NULL) || (ip == NULL) || (settings->serverPort == 0U)) return 0U;
     memcpy(ip, settings->serverIp, 4U);
     *port = settings->serverPort;
@@ -292,6 +298,14 @@ static uint8_t WiFi_Submit(uint8_t command, uint8_t socket,
     return 1U;
 }
 
+static void WiFi_NotifyUploadLost(void)
+{
+    if (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_HTTP)
+        HttpUpload_OnDisconnected();
+    else if (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_MQTT)
+        MqttUpload_OnDisconnected();
+}
+
 static void WiFi_HandleReceiveResponse(uint8_t socket)
 {
     uint16_t count;
@@ -305,7 +319,7 @@ static void WiFi_HandleReceiveResponse(uint8_t socket)
         for (i = 0U; i < count; i++)
             HOST_Transport_PushByte(HOST_TRANSPORT_WIFI, g_response[2U + i]);
     }
-    else if (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_HTTP)
+    else if (ReaderSettings_GetUploadMode() != READER_SETTINGS_UPLOAD_TCP)
     {
         (void)WiFi_RxWrite(&g_response[2], count);
     }
@@ -505,10 +519,9 @@ static void WiFi_HandleCompletedCommand(void)
                 {
                     HOST_Transport_Release();
                 }
-                if ((g_uploadWasConnected != 0U) && ((g_connectedBitmap & 0x02U) == 0U) &&
-                    (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_HTTP))
+                if ((g_uploadWasConnected != 0U) && ((g_connectedBitmap & 0x02U) == 0U))
                 {
-                    HttpUpload_OnDisconnected();
+                    WiFi_NotifyUploadLost();
                 }
                 RetryTimer_Arm(&g_statusRetry, Time_GetTickMs(), WIFI_SERVICE_POLL_INTERVAL_MS);
             }
@@ -525,6 +538,16 @@ static void WiFi_HandleCompletedCommand(void)
         case WIFI_COMMAND_OPEN_UPLOAD:
             g_uploadSocketOpened = 1U;
             g_uploadTargetValid = 1U;
+            /* A MQTT connection must begin with CONNECT: drop what was
+             * queued for the previous one, also when leaving MQTT. */
+            if ((ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_MQTT) ||
+                (g_uploadOpenedMode == READER_SETTINGS_UPLOAD_MQTT))
+            {
+                memset(&g_uploadTx, 0, sizeof(g_uploadTx));
+                memset(&g_uploadRx, 0, sizeof(g_uploadRx));
+                MqttUpload_OnDisconnected();
+            }
+            g_uploadOpenedMode = ReaderSettings_GetUploadMode();
             break;
 
         case WIFI_COMMAND_CLOSE_HOST:
@@ -535,8 +558,7 @@ static void WiFi_HandleCompletedCommand(void)
             g_uploadSocketOpened = 0U;
             g_uploadTargetValid = 0U;
             g_sendPendingLength = 0U;
-            if (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_HTTP)
-                HttpUpload_OnDisconnected();
+            WiFi_NotifyUploadLost();
             break;
 
         case WIFI_COMMAND_RECV_HOST:
@@ -831,6 +853,12 @@ void WiFi_Service_Task(void)
         (WiFi_UploadSelected() != 0U) && ((g_connectedBitmap & 0x02U) != 0U))
     {
         HttpUpload_Task();
+    }
+    else if ((settings->uploadMode == READER_SETTINGS_UPLOAD_MQTT) &&
+             (WiFi_UploadSelected() != 0U) && (g_uploadSocketOpened != 0U) &&
+             ((g_connectedBitmap & 0x02U) != 0U))
+    {
+        MqttUpload_Task();
     }
 
     /* Status has a bounded cadence even while either socket is busy. */

@@ -732,18 +732,19 @@ static void Identium_Protocol_FlushTags(
         return;
     }
 
-    /* HTTP sends one POST at a time and waits for the response, so a
+    /* HTTP (and MQTT likewise) sends one POST at a time and waits for the
+     * response, so a
      * few tags per message cap the upload at a few tags per round trip
      * and a busy reader overflows the queue. Wait until the previous
      * POST is done, then send as much of the queue as fits in one 8 KB
      * POST (about 130 tags with 96-bit EPCs). */
-    if(ActiveUpload_Transport_IsHttp() != 0U)
+    if(ActiveUpload_Transport_IsMessageMode() != 0U)
     {
         uint16_t batchCount;
         uint16_t messageLength;
 
         if(
-            (ActiveUpload_Transport_IsHttpBusy() != 0U) ||
+            (ActiveUpload_Transport_IsMessageBusy() != 0U) ||
             (
                 (Configuration_Service_GetDataAggregationMode() != 0U) &&
                 (

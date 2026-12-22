@@ -1180,7 +1180,7 @@ Verified in the code, listed so nobody relies on them:
 | Item | State |
 |---|---|
 | Identium binary TCP framing (spec Part C.3–C.10) | Not implemented; JSON-over-TCP only |
-| MQTT | Not implemented |
+| MQTT | Implemented (`Services/upload/mqtt_upload.c`): MQTT 3.1.1, QoS 0/1, broker by IPv4 address, no TLS. Set with `upload.mqtt` from the vendor tools; `GET_MQTT` shows the session state |
 | `update_fw_by_http`, field firmware update, bootloader | Not implemented |
 | `tag_coming` (event 5), empty-data event (4), `gpo_act`, `gpi_trigger`, `tag_json_format` | Rejected over JSON, ignored from the vendor tools |
 | Positive `client_ack`, `crc_enable` | Only 0 accepted |

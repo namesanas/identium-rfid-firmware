@@ -55,7 +55,7 @@ The tools send whole documents (read → edit → send back). Fields the F429 ca
 
 `upload.http` selects HTTP upload (see below); `upload.tcp` selects JSON-over-TCP.
 
-Ignored fields (no hardware or not implemented): mqtt / wiegand / hidkb upload, `gpo_act`, `gpi_trigger`, `tag_json_format`, event codes 4/5, non-zero `client_ack`/`crc_enable`, wlan / bluetooth / 4G / uart sections, DHCP (`ip = 0.0.0.0` keeps the current static address), `tag_data`, `tagops_param`.
+Ignored fields (no hardware or not implemented): wiegand / hidkb upload, `gpo_act`, `gpi_trigger`, `tag_json_format`, event codes 4/5, non-zero `client_ack`/`crc_enable`, wlan / bluetooth / 4G / uart sections, DHCP (`ip = 0.0.0.0` keeps the current static address), `tag_data`, `tagops_param`.
 
 ## Work state
 

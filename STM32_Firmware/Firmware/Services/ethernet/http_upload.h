@@ -52,6 +52,20 @@ uint16_t HttpUpload_Submit(const uint8_t *json, uint16_t length);
 /* 1 while a request is in flight or events are waiting. */
 uint8_t HttpUpload_IsBusy(void);
 
+/* The large buffers, lent to the MQTT uploader while the upload mode is
+ * MQTT (the two modes never run together). */
+typedef struct
+{
+    uint8_t *queue;
+    uint16_t queueSize;
+    uint8_t *packet;
+    uint16_t packetSize;
+    uint8_t *body;
+    uint16_t bodySize;
+} HttpUpload_Workspace_t;
+
+void HttpUpload_GetWorkspace(HttpUpload_Workspace_t *workspace);
+
 /* Last HTTP status received (0 = none yet). For diagnostics. */
 uint16_t HttpUpload_GetLastStatus(void);
 

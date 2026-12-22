@@ -932,7 +932,7 @@ uint16_t Configuration_Service_BuildActiveJson(
     }
 
     /* Only the selected transport is present: the tools pick the upload
-     * type from whichever of tcp / http is an object. */
+     * type from whichever of tcp / http / mqtt is an object. */
     if(ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_HTTP)
     {
         if(
@@ -941,6 +941,34 @@ uint16_t Configuration_Service_BuildActiveJson(
             !Configuration_Service_AppendLiteral(&cursor, &remaining, "\",\"timeout\":") ||
             !Configuration_Service_AppendUnsigned(&cursor, &remaining, ReaderSettings_Get()->httpTimeout) ||
             !Configuration_Service_AppendLiteral(&cursor, &remaining, "}")
+        )
+        {
+            return 0U;
+        }
+    }
+    else if(ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_MQTT)
+    {
+        const ReaderSettings_t *mqtt = ReaderSettings_Get();
+
+        if(
+            !Configuration_Service_Append(
+                &cursor, &remaining,
+                ",\"mqtt\":{\"host\":\"%u.%u.%u.%u\",\"port\":\"%u\",\"tls\":0,\"kal_time\":%u,"
+                "\"pub_qos\":%u,\"sub_u_qos\":%u,\"sub_b_qos\":%u,\"user\":\"",
+                (unsigned int)mqtt->mqttIp[0], (unsigned int)mqtt->mqttIp[1],
+                (unsigned int)mqtt->mqttIp[2], (unsigned int)mqtt->mqttIp[3],
+                (unsigned int)mqtt->mqttPort, (unsigned int)mqtt->mqttKeepAlive,
+                (unsigned int)mqtt->mqttPubQos, (unsigned int)mqtt->mqttUnicastQos,
+                (unsigned int)mqtt->mqttBroadcastQos
+            ) ||
+            !Configuration_Service_AppendEscapedString(&cursor, &remaining, mqtt->mqttUser) ||
+            !Configuration_Service_AppendLiteral(&cursor, &remaining, "\",\"pwd\":\"****\",\"pub_topic\":\"") ||
+            !Configuration_Service_AppendEscapedString(&cursor, &remaining, mqtt->mqttPubTopic) ||
+            !Configuration_Service_AppendLiteral(&cursor, &remaining, "\",\"sub_u_topic\":\"") ||
+            !Configuration_Service_AppendEscapedString(&cursor, &remaining, mqtt->mqttUnicastTopic) ||
+            !Configuration_Service_AppendLiteral(&cursor, &remaining, "\",\"sub_b_topic\":\"") ||
+            !Configuration_Service_AppendEscapedString(&cursor, &remaining, mqtt->mqttBroadcastTopic) ||
+            !Configuration_Service_AppendLiteral(&cursor, &remaining, "\"}")
         )
         {
             return 0U;

@@ -767,7 +767,25 @@ uint8_t HttpUpload_Configure(void)
     g_state = HTTP_STATE_IDLE;
     HttpUpload_ResetParser();
 
+    if(ReaderSettings_Get()->uploadMode == READER_SETTINGS_UPLOAD_MQTT)
+    {
+        /* The MQTT uploader overwrites the queue. */
+        g_queueHead = 0U;
+        g_queueTail = 0U;
+        g_queueUsed = 0U;
+    }
+
     return g_urlValid;
+}
+
+void HttpUpload_GetWorkspace(HttpUpload_Workspace_t *workspace)
+{
+    workspace->queue = g_queue;
+    workspace->queueSize = sizeof(g_queue);
+    workspace->packet = (uint8_t *)g_request;
+    workspace->packetSize = sizeof(g_request);
+    workspace->body = (uint8_t *)g_body;
+    workspace->bodySize = sizeof(g_body);
 }
 
 uint8_t HttpUpload_GetTarget(uint8_t ip[4], uint16_t *port)

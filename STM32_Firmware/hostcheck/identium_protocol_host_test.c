@@ -66,8 +66,8 @@ void NVIC_SystemReset(void) { assert(0 && "unexpected reset"); }
 
 uint16_t ActiveUpload_Transport_GetTxFreeSize(void) { return g_txSpace; }
 uint8_t ActiveUpload_Transport_IsConnected(void) { return g_connected; }
-uint8_t ActiveUpload_Transport_IsHttp(void) { return g_http; }
-uint8_t ActiveUpload_Transport_IsHttpBusy(void)
+uint8_t ActiveUpload_Transport_IsMessageMode(void) { return g_http; }
+uint8_t ActiveUpload_Transport_IsMessageBusy(void)
 {
     return (g_http && ((int32_t)(g_tick - g_httpBusyUntil) < 0)) ? 1U : 0U;
 }
@@ -75,7 +75,7 @@ uint16_t ActiveUpload_Transport_SendComplete(const uint8_t *buffer, uint16_t len
 {
     if(g_http)
     {
-        assert(ActiveUpload_Transport_IsHttpBusy() == 0U || strstr((const char *)buffer, "tag_read") == NULL);
+        assert(ActiveUpload_Transport_IsMessageBusy() == 0U || strstr((const char *)buffer, "tag_read") == NULL);
         g_httpBusyUntil = g_tick + g_httpRttMs;
     }
     if(!g_http) assert(length <= g_txSpace);

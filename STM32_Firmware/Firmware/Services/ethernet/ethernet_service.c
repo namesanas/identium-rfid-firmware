@@ -6,6 +6,7 @@
 #include "../configuration/reader_settings.h"
 #include "http_upload.h"
 #include "../upload/active_upload_transport.h"
+#include "../upload/mqtt_upload.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -39,6 +40,12 @@ static uint8_t Ethernet_Service_IsHttp(void)
     return (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_HTTP) ? 1U : 0U;
 }
 
+/* upload.mqtt selected (Part E). */
+static uint8_t Ethernet_Service_IsMqtt(void)
+{
+    return (ReaderSettings_GetUploadMode() == READER_SETTINGS_UPLOAD_MQTT) ? 1U : 0U;
+}
+
 static void Ethernet_Service_ConnectionLost(void)
 {
     ethernetClientConnected = 0U;
@@ -46,6 +53,10 @@ static void Ethernet_Service_ConnectionLost(void)
     if(Ethernet_Service_IsHttp() != 0U)
     {
         HttpUpload_OnDisconnected();
+    }
+    else if(Ethernet_Service_IsMqtt() != 0U)
+    {
+        MqttUpload_OnDisconnected();
     }
 }
 
@@ -56,6 +67,7 @@ uint8_t Ethernet_Service_Init(
 {
     g_rxCallback = rxCallback;
     HttpUpload_Init(rxCallback);
+    MqttUpload_Init(rxCallback);
 
     ethernetClientConnected = 0U;
     ethernetReconnectDelayMs = ETHERNET_RECONNECT_MIN_MS;
@@ -106,10 +118,13 @@ void Ethernet_Service_Task(void)
         return;
     }
 
-    if(Ethernet_Service_IsHttp() != 0U)
+    if((Ethernet_Service_IsHttp() != 0U) || (Ethernet_Service_IsMqtt() != 0U))
     {
-        /* No usable URL (e.g. a hostname): nothing to connect to. */
-        if(HttpUpload_GetTarget(targetIp, &targetPort) == 0U)
+        /* No usable URL (e.g. a hostname), or MQTT delaying its next
+         * login: nothing to connect to. */
+        if(((Ethernet_Service_IsHttp() != 0U)
+                ? HttpUpload_GetTarget(targetIp, &targetPort)
+                : MqttUpload_GetTarget(targetIp, &targetPort)) == 0U)
         {
             if(socketStatus != W5500_Sn_SR_CLOSED)
             {
@@ -139,6 +154,11 @@ void Ethernet_Service_Task(void)
         if(Ethernet_Service_IsHttp() != 0U)
         {
             HttpUpload_Task();
+            return;
+        }
+        if(Ethernet_Service_IsMqtt() != 0U)
+        {
+            MqttUpload_Task();
             return;
         }
 
@@ -198,11 +218,12 @@ void Ethernet_Service_Task(void)
         return;
     }
 
-    /* HTTP servers close idle keep-alive connections; a new source port
+    /* HTTP servers close idle keep-alive connections (and MQTT brokers
+     * refused logins); a new source port
      * per connection avoids reusing a port the server still holds in
      * TIME_WAIT. */
     sourcePort = PRODUCT_PROTOCOL_TCP_LOCAL_PORT;
-    if(Ethernet_Service_IsHttp() != 0U)
+    if((Ethernet_Service_IsHttp() != 0U) || (Ethernet_Service_IsMqtt() != 0U))
     {
         ethernetHttpSourcePort = (uint16_t)((ethernetHttpSourcePort + 1U) % 1000U);
         sourcePort = (uint16_t)(50000U + ethernetHttpSourcePort);
@@ -250,7 +271,8 @@ uint16_t Ethernet_Service_Send(
 
     if(
         (ethernetClientConnected == 0U) ||
-        (Ethernet_Service_IsHttp() != 0U)
+        (Ethernet_Service_IsHttp() != 0U) ||
+        (Ethernet_Service_IsMqtt() != 0U)
     )
     {
         return 0U;
@@ -284,6 +306,10 @@ uint16_t Ethernet_Service_SendComplete(
     {
         return HttpUpload_Submit(buffer, length);
     }
+    if(Ethernet_Service_IsMqtt() != 0U)
+    {
+        return MqttUpload_Submit(buffer, length);
+    }
 
     /* W5500_Socket0_Send() historically accepted a shorter write when TX
      * space was insufficient.  For application-level JSON that would create
@@ -314,6 +340,7 @@ void Ethernet_Service_Restart(void)
     (void)W5500_Socket0_Close();
     ethernetClientConnected = 0U;
     (void)HttpUpload_Configure();
+    MqttUpload_Configure();
     ethernetReconnectDelayMs = ETHERNET_RECONNECT_MIN_MS;
     ethernetNextConnectAttemptMs = Time_GetTickMs();
 }

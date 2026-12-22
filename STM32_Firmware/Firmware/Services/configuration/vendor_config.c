@@ -645,7 +645,7 @@ static uint8_t VendorConfig_ApplyWifiString(VendorJsonSpan_t wifi,
     VendorJsonSpan_t value;
     char text[READER_SETTINGS_WIFI_PASSWORD_MAX + 1U];
 
-    if(VendorJson_FindKey(wifi, key, &value) == 0U)
+    if((VendorJson_FindKey(wifi, key, &value) == 0U) || (VendorJson_IsNull(value) != 0U))
     {
         return 1U;
     }
@@ -668,6 +668,153 @@ static uint8_t VendorConfig_ApplyWifiString(VendorJsonSpan_t wifi,
         *settingsChanged = 1U;
     }
     return 1U;
+}
+
+static uint8_t VendorConfig_ApplyMqttTopic(VendorJsonSpan_t mqtt,
+                                           const char *key,
+                                           uint8_t wildcards,
+                                           char *destination)
+{
+    VendorJsonSpan_t value;
+    char text[READER_SETTINGS_MQTT_TOPIC_MAX + 1U];
+    const char *start = text;
+    size_t length;
+
+    if((VendorJson_FindKey(mqtt, key, &value) == 0U) || (VendorJson_IsNull(value) != 0U))
+    {
+        return 1U;
+    }
+    if(VendorConfig_DecodeJsonString(value, text, sizeof(text)) == 0U)
+    {
+        return 0U;
+    }
+
+    /* A stray space makes a different topic and nothing reports it. */
+    while(*start == ' ')
+    {
+        start++;
+    }
+    length = strlen(start);
+    while((length > 0U) && (start[length - 1U] == ' '))
+    {
+        length--;
+    }
+
+    if(
+        (wildcards == 0U) &&
+        ((length == 0U) || (memchr(start, '+', length) != NULL) || (memchr(start, '#', length) != NULL))
+    )
+    {
+        return 0U;
+    }
+
+    memset(destination, 0, READER_SETTINGS_MQTT_TOPIC_MAX + 1U);
+    memcpy(destination, start, length);
+    return 1U;
+}
+
+/* QoS 0-2; 2 is stored as 1, the highest level the reader supports. */
+static uint8_t VendorConfig_ApplyMqttQos(VendorJsonSpan_t mqtt, const char *key, uint8_t *qos)
+{
+    VendorJsonSpan_t value;
+    uint32_t number;
+
+    if((VendorJson_FindKey(mqtt, key, &value) == 0U) || (VendorJson_IsNull(value) != 0U))
+    {
+        return 1U;
+    }
+    if((VendorJson_GetUnsigned(value, &number) == 0U) || (number > 2U))
+    {
+        return 0U;
+    }
+    *qos = (number == 0U) ? 0U : 1U;
+    return 1U;
+}
+
+/* Merge upload.mqtt, when given, into settings and select MQTT. Returns 0
+ * when it cannot work: TLS, a host name (no DNS), no publish topic. */
+static uint8_t VendorConfig_ApplyMqtt(VendorJsonSpan_t root, ReaderSettings_t *settings)
+{
+    VendorJsonSpan_t upload;
+    VendorJsonSpan_t mqtt;
+    VendorJsonSpan_t value;
+    uint32_t number;
+    uint8_t changed = 0U;
+
+    if(
+        (VendorJson_FindKey(root, "upload", &upload) == 0U) ||
+        (VendorJson_FindKey(upload, "mqtt", &mqtt) == 0U) ||
+        (*mqtt.start != '{')
+    )
+    {
+        return 1U;
+    }
+
+    if(
+        (VendorJson_FindKey(mqtt, "tls", &value) != 0U) &&
+        (VendorJson_GetUnsigned(value, &number) != 0U) && (number != 0U)
+    )
+    {
+        return 0U;
+    }
+
+    if(
+        (VendorJson_FindKey(mqtt, "host", &value) != 0U) &&
+        (VendorJson_GetIp(value, settings->mqttIp) == 0U)
+    )
+    {
+        return 0U;
+    }
+    if(VendorJson_FindKey(mqtt, "port", &value) != 0U)
+    {
+        if((VendorJson_GetUnsigned(value, &number) == 0U) || (number == 0U) || (number > 65535U))
+        {
+            return 0U;
+        }
+        settings->mqttPort = (uint16_t)number;
+    }
+    if(
+        (VendorJson_FindKey(mqtt, "kal_time", &value) != 0U) &&
+        (VendorJson_GetUnsigned(value, &number) != 0U)
+    )
+    {
+        /* 5-86400 s; the protocol field has 16 bits. */
+        settings->mqttKeepAlive = (uint16_t)((number < 5U) ? 5U : ((number > 65535U) ? 65535U : number));
+    }
+
+    if(
+        (VendorConfig_ApplyWifiString(mqtt, "user", settings->mqttUser,
+                                      sizeof(settings->mqttUser), 0U, &changed) == 0U) ||
+        (VendorConfig_ApplyWifiString(mqtt, "pwd", settings->mqttPassword,
+                                      sizeof(settings->mqttPassword), 1U, &changed) == 0U) ||
+        (VendorConfig_ApplyMqttTopic(mqtt, "pub_topic", 0U, settings->mqttPubTopic) == 0U) ||
+        (VendorConfig_ApplyMqttTopic(mqtt, "sub_u_topic", 1U, settings->mqttUnicastTopic) == 0U) ||
+        (VendorConfig_ApplyMqttTopic(mqtt, "sub_b_topic", 1U, settings->mqttBroadcastTopic) == 0U) ||
+        (VendorConfig_ApplyMqttQos(mqtt, "pub_qos", &settings->mqttPubQos) == 0U) ||
+        (VendorConfig_ApplyMqttQos(mqtt, "sub_u_qos", &settings->mqttUnicastQos) == 0U) ||
+        (VendorConfig_ApplyMqttQos(mqtt, "sub_b_qos", &settings->mqttBroadcastQos) == 0U)
+    )
+    {
+        return 0U;
+    }
+
+    if(
+        ((settings->mqttIp[0] | settings->mqttIp[1] | settings->mqttIp[2] | settings->mqttIp[3]) == 0U) ||
+        (settings->mqttPubTopic[0] == '\0')
+    )
+    {
+        return 0U;
+    }
+
+    settings->uploadMode = READER_SETTINGS_UPLOAD_MQTT;
+    return 1U;
+}
+
+static uint8_t VendorConfig_CheckMqtt(VendorJsonSpan_t root)
+{
+    ReaderSettings_t settings = *ReaderSettings_Get();
+
+    return VendorConfig_ApplyMqtt(root, &settings);
 }
 
 static uint8_t VendorConfig_ApplyWifiNumber(VendorJsonSpan_t wifi,
@@ -975,6 +1122,24 @@ static uint32_t VendorConfig_SetActive(const char *json, uint16_t length, uint8_
             settings.uploadMode = READER_SETTINGS_UPLOAD_TCP;
             settingsChanged = 1U;
             serverChanged = 1U;
+        }
+        else
+        {
+            if(VendorConfig_ApplyMqtt(root, &settings) == 0U)
+            {
+                return VENDOR_CONFIG_STATUS_INVALID;
+            }
+            if(
+                (settings.uploadMode != ReaderSettings_Get()->uploadMode) ||
+                (memcmp(
+                    settings.mqttIp, ReaderSettings_Get()->mqttIp,
+                    sizeof(settings) - offsetof(ReaderSettings_t, mqttIp)
+                ) != 0)
+            )
+            {
+                settingsChanged = 1U;
+                serverChanged = 1U;
+            }
         }
     }
 
@@ -1418,7 +1583,7 @@ uint32_t VendorConfig_Handle(
          * is applied after the reply. */
         if(
             (commandId == VENDOR_CONFIG_CMD_SET_ACTIVE) &&
-            (VendorConfig_CheckHttpUrl(root) == 0U)
+            ((VendorConfig_CheckHttpUrl(root) == 0U) || (VendorConfig_CheckMqtt(root) == 0U))
         )
         {
             return VENDOR_CONFIG_STATUS_INVALID;
